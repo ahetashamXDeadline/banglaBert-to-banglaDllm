@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=75", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bangla-diffusion-lm"
+version = "0.1.0"
+description = "Convert BanglaBERT into a masked discrete diffusion language model"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+license = {text = "MIT"}
+dependencies = [
+  "accelerate==1.14.0",
+  "datasets==4.8.5",
+  "safetensors==0.8.0",
+  "transformers==5.14.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.1.1"]
+banglabert = [
+  "normalizer @ git+https://github.com/csebuetnlp/normalizer.git@d405944dde5ceeacb7c2fd3245ae2a9dea5f35c9"
+]
+
+[project.scripts]
+bangla-diffusion-train = "bangla_diffusion.train:main"
+bangla-diffusion-sample = "bangla_diffusion.sample:main"
+bangla-diffusion-doctor = "bangla_diffusion.doctor:main"
+bangla-diffusion-evaluate = "bangla_diffusion.evaluate:main"
+bangla-diffusion-convert = "bangla_diffusion.convert:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+  "gpu: requires a CUDA GPU",
+  "integration: downloads or loads the real Hugging Face checkpoint",
+]

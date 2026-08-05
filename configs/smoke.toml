@@ -1,0 +1,46 @@
+[model]
+base_model = "csebuetnlp/banglabert_generator"
+revision = "6b36cf4fab487a50c1a44d7f12af563c75a9a846"
+trust_remote_code = false
+gradient_checkpointing = false
+
+[data]
+source = "text"
+train_file = "data/smoke_bn.txt"
+validation_file = "data/smoke_bn.txt"
+text_column = "text"
+streaming = true
+sequence_length = 64
+validation_documents = 8
+shuffle_buffer = 100
+shuffle_seed = 42
+normalizer = "banglabert"
+min_bengali_fraction = 0.1
+add_eos_between_documents = true
+
+[diffusion]
+schedule = "linear"
+min_mask_rate = 0.1
+max_mask_rate = 1.0
+loss = "mdlm"
+
+[training]
+output_dir = "runs/smoke"
+stop_file = "STOP_TRAINING"
+seed = 42
+max_steps = 2
+max_hours = 1.0
+per_device_batch_size = 2
+gradient_accumulation_steps = 1
+learning_rate = 5e-5
+weight_decay = 0.01
+warmup_steps = 0
+max_grad_norm = 1.0
+mixed_precision = "bf16"
+num_workers = 0
+deterministic = true
+log_every = 1
+eval_every = 1
+eval_batches = 1
+save_every = 2
+keep_checkpoints = 1

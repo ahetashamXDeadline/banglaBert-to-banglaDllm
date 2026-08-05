@@ -1,0 +1,2 @@
+# PyTorch is installed separately from the official CUDA 12.8 index.
+-e .[dev,banglabert]
