@@ -1,949 +1,315 @@
-# BanglaBERT → Bangla Masked-Diffusion LM
+# BanglaBERT → Bangla Masked Diffusion Language Model (dLLM)
 
-This is a complete, Windows-compatible research project for adapting the
-official 34.9M-parameter
-[`csebuetnlp/banglabert_generator`](https://huggingface.co/csebuetnlp/banglabert_generator)
-into an absorbing-mask diffusion language model. The default run targets one
-RTX 4090 with 24 GB VRAM and stops after 12,000 optimizer updates or 44 total
-training hours, whichever comes first.
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/ahetashamXDeadline/banglaBert-to-banglaDllm/blob/main/notebooks/bangla_mdlm_colab_showcase.ipynb)
+[![Hugging Face Model](https://img.shields.io/badge/🤗%20Hugging%20Face-Ahetasham%2Fbanglabert--mdlm--step18000-yellow)](https://huggingface.co/Ahetasham/banglabert-mdlm-step18000)
+[![CI](https://github.com/ahetashamXDeadline/banglaBert-to-banglaDllm/actions/workflows/ci.yml/badge.svg)](https://github.com/ahetashamXDeadline/banglaBert-to-banglaDllm/actions/workflows/ci.yml)
+[![Base Model](https://img.shields.io/badge/Base-csebuetnlp%2Fbanglabert__generator-blue)](https://huggingface.co/csebuetnlp/banglabert_generator)
+[![License: MIT (Code)](https://img.shields.io/badge/Code%20License-MIT-green.svg)](LICENSE)
 
-This is deliberately a small academic experiment. It continues from a
-pretrained Bangla masked-language-model generator; it does not train a
-language model from scratch. That is what makes useful Bangla completion
-possible within a 48 GPU-hour allocation.
+An experimental, reproducible research project demonstrating how a compact **34.9M-parameter bidirectional Bangla encoder** ([`csebuetnlp/banglabert_generator`](https://huggingface.co/csebuetnlp/banglabert_generator)) can be adapted into an **absorbing-mask discrete diffusion language model (dLLM)** for Bangla text generation and multi-token infilling.
 
-## What “conversion” means
+> **Research Scope & Compute Budget:** This is a **proof-of-concept adaptation trained for ~7–8 hours total on a single NVIDIA RTX 4090 (24 GB)** across two phases up to **global step 18,000**. It is not intended to compete with billion-parameter autoregressive LLMs; rather, it demonstrates that MDLM-style diffusion adaptation works end-to-end on a modest Bangla backbone within a tiny academic GPU budget—and illustrates what a **full-week training run** or larger Bangla backbone could unlock.
 
-The network remains a Hugging Face `ElectraForMaskedLM`. Conversion consists
-of:
+### Key Highlights
 
-1. loading an immutable revision of the official BanglaBERT generator;
-2. auditing every checkpoint key, tokenizer ID, tensor shape, and tied weight;
-3. recording diffusion metadata in the model config;
-4. continuing training over mask rates from 0.02 to 1.0 with the MDLM loss;
-5. generating with repeated parallel denoising rather than one-pass fill-mask.
+* **Zero-Parameter-Overhead Adaptation:** Reuses **100% of `ElectraForMaskedLM` weights (`34,877,184` parameters)** from `csebuetnlp/banglabert_generator` with strict key, shape, tokenizer, and tied-embedding audits.
+* **Two-Phase Curated Training:** Phase 1 on Bangla Wikipedia (`12,000` steps) followed by Phase 2 on a deduplicated **65% CulturaX / 25% Bangladesh News / 10% NCTB Textbooks** curriculum up to **Step 18,000** (`87.2M` Phase-2 token positions).
+* **Controllable Iterative Samplers:** Includes a global confidence denoiser, a semi-autoregressive blockwise sampler, and a **Quality-First V2 sampler** that tracks token confidence, margin, entropy, prediction flips, and n-gram repetition for selective remasking.
+* **Open & Reproducible:** Released with pinned revisions, unit tests, deterministic evaluation scripts, [Hugging Face weights](https://huggingface.co/Ahetasham/banglabert-mdlm-step18000), and a 2-cell [Google Colab showcase](https://colab.research.google.com/github/ahetashamXDeadline/banglaBert-to-banglaDllm/blob/main/notebooks/bangla_mdlm_colab_showcase.ipynb).
 
-For the default checkpoint, **all 34,877,184 parameters are reused**:
+---
 
-| Component | Shape/detail | Parameters | Status |
+## Motivation & Scientific Context
+
+Recent breakthroughs in discrete diffusion have shown that non-autoregressive masked diffusion models can rival or complement causal autoregressive (AR) language models:
+
+* **LLaDA** ([Nie et al., 2025](https://arxiv.org/abs/2502.09992)) proved that masked discrete diffusion scales to 8B parameters for general reasoning, in-context learning, and bidirectional tasks without causal attention.
+* **MDLM** ([Sahoo et al., 2024](https://arxiv.org/abs/2406.07524)) showed that a clean Rao-Blackwellized absorbing-mask variational objective reduces discrete diffusion training to a time-weighted masked language modeling (MLM) loss.
+* **SEDD** ([Lou et al., 2024](https://arxiv.org/abs/2310.16834)) and **DiffusionBERT** ([He et al., 2023](https://arxiv.org/abs/2211.15029)) established strong discrete diffusion formulations and the value of initializing from pretrained BERT-style denoisers.
+* **DiffuLLaMA / DiffuGPT** ([Gong et al., 2025](https://arxiv.org/abs/2410.17891)) demonstrated that continual adaptation of pretrained backbones avoids the prohibitive cost of training diffusion LMs from scratch.
+
+For low- and mid-resource languages such as **Bangla**, training a large diffusion LLM from scratch is computationally out of reach for most academic labs. Instead, this project tests whether **BanglaBERT's pretrained 34.9M MLM generator** ([Bhattacharjee et al., 2022](https://arxiv.org/abs/2101.00204))—which already has bidirectional attention and a 32,000-token Bangla WordPiece vocabulary—can be converted into a working **Bangla Masked Diffusion LM** in under 8 GPU-hours.
+
+---
+
+## What "Conversion" Means
+
+```text
+csebuetnlp/banglabert_generator (34.9M ElectraForMaskedLM, 100% weight reuse)
+   │
+   ├─► Phase 1 (Steps 0 → 12,000): Bangla Wikipedia MDLM (linear t ∈ [0.02, 1.0], 1/t CE)
+   │
+   ├─► Phase 2 (Steps 12,000 → 18,000): 65% CulturaX · 25% News · 10% NCTB (MinHash dedup + span/suffix curriculum)
+   │
+   └─► Step-18,000 Checkpoint (Hugging Face: Ahetasham/banglabert-mdlm-step18000)
+          ├── Global Confidence Sampler      (sample.py)
+          ├── Blockwise V1 Sampler           (sample_blockwise.py)
+          └── Quality-First V2 Sampler       (sample_blockwise_v2.py)
+```
+
+The network remains a standard Hugging Face `ElectraForMaskedLM` architecture (`34,877,184` parameters), with **100% parameter reuse and zero newly initialized layers**:
+
+| Component | Shape / Configuration | Parameters | Status |
 |---|---|---:|---|
-| token/position/type embeddings | vocab 32,000; embedding 768 | 24,972,288 | reused |
-| embedding projection | 768 → 256 | 196,864 | reused |
-| ELECTRA encoder | 12 layers, hidden 256, 4 heads, FFN 1,024 | 9,477,120 | reused |
-| generator prediction transform | 256 → 768 | 198,912 | reused |
-| tied decoder + output bias | decoder shares token embeddings | 32,000 untied bias | reused |
-| newly initialized layers | none | 0 | none |
+| Token / position / type embeddings | Vocab `32,000`, embedding `768` | 24,972,288 | Reused |
+| Embedding projection | `768 → 256` | 196,864 | Reused |
+| ELECTRA encoder | 12 layers, hidden `256`, 4 heads, FFN `1,024` | 9,477,120 | Reused |
+| Generator prediction transform | `256 → 768` | 198,912 | Reused |
+| Tied LM head + output bias | Tied to input token embeddings | 32,000 bias | Reused |
 
-The loader refuses missing encoder weights, unexpected non-discriminator
-weights, shape mismatches, vocabulary mismatches, incorrect special-token
-layout, or an untied output decoder. It writes the complete result to
-`conversion_report.json`.
+Strict load-time checks in [`src/bangla_diffusion/model.py`](src/bangla_diffusion/model.py) reject missing encoder weights, unexpected non-discriminator keys, vocabulary mismatches, or untied embeddings, logging full verification metadata to `conversion_report.json`.
 
-## Diffusion formulation
+### Absorbing-Mask Diffusion Objective (MDLM)
 
-For each eligible token independently, the forward process is
+For each eligible (non-special) token in a sequence $x_0$, the linear forward corruption process at noise level $t \sim \mathrm{Uniform}(0.02, 1.0)$ independently replaces tokens with `[MASK]`:
+
+$$q(x_t[i] \mid x_0[i]) = (1 - t)\,\delta(x_0[i]) + t\,\delta(\texttt{[MASK]})$$
+
+Special tokens (`[CLS]`, `[SEP]`, `[PAD]`) are never masked during ordinary corruption. Training minimizes the FP32 Rao-Blackwellized MDLM objective:
+
+$$\mathcal{L} = \frac{\sum_i \mathbf{1}[\text{masked}_i] \cdot \mathrm{CE}\!\left(f_\theta(x_t)_i,\, x_0[i]\right) / t}{\text{number of eligible tokens}}$$
+
+Following MDLM's absorbing-state parameterization, the denoiser is not explicitly time-conditioned; the visible `[MASK]` density in $x_t$ carries the noise level.
+
+### Iterative Denoising Samplers
+
+| Sampler | Module | Decoding Strategy | Controllability Signals |
+|---|---|---|---|
+| **Global Confidence** | [`sample.py`](src/bangla_diffusion/sample.py) | Linear unmasking over full target window | `length`, `steps`, `temperature`, `top_k`, `seed` |
+| **Blockwise V1** | [`sample_blockwise.py`](src/bangla_diffusion/sample_blockwise.py) | Semi-autoregressive block generation with immutable prefix | `block_size`, `blocks`, `steps_per_block`, repetition metrics |
+| **Quality-First V2** | [`sample_blockwise_v2.py`](src/bangla_diffusion/sample_blockwise_v2.py) | Adaptive remasking & refinement per block | Confidence, top-1/top-2 margin, entropy, flip rate, n-gram repetition, NFE budget |
+
+#### Observed Non-Autoregressive Denoising Trajectory (`step-18000`)
+
+Unlike causal models that decode strictly left-to-right, the model fills confident anchors (including sentence-final punctuation and verbs) across positions and resolves middle tokens iteratively:
 
 ```text
-q(x_t[i] | x_0[i]) = (1 - t) δ(x_0[i]) + t δ([MASK])
-t ~ Uniform(0.02, 1.0)
+Prompt : বাংলা ভাষা আমাদের  (12 masked positions, 12 steps, greedy)
+Step 01: [MASK] [MASK] [MASK] [MASK] [MASK] [MASK] [MASK] [MASK] [MASK] [MASK] [MASK] ।
+Step 02: মাতৃভাষা [MASK] [MASK] [MASK] [MASK] [MASK] [MASK] [MASK] [MASK] [MASK] [MASK] ।
+Step 04: মাতৃভাষা । [MASK] [MASK] [MASK] [MASK] [MASK] [MASK] [MASK] [MASK] হবে ।
+Step 06: মাতৃভাষা । তাই [MASK] [MASK] [MASK] [MASK] [MASK] [MASK] করতে হবে ।
+Step 08: মাতৃভাষা । তাই আমাদের মাতৃভাষা [MASK] [MASK] [MASK] [MASK] করতে হবে ।
+Step 12: মাতৃভাষা । তাই আমাদের মাতৃভাষা বাংলা । তাই চিন্তা করতে হবে ।
 ```
 
-`[CLS]`, `[SEP]`, `[PAD]`, and every other special token are never corrupted.
-The cumulative corruption schedule is linear: at time `t`, a token is masked
-with probability `t`. The default Rao-Blackwellized objective is
+---
 
-```text
-L = Σ_i 1(masked_i) × CE(model(x_t)[i], x_0[i]) / t
-    -------------------------------------------------
-                  number of eligible tokens
+## Training Summary (~7–8 Hours on 1× RTX 4090)
+
+| Phase | Steps | Corpus & Mixture | Key Settings | Outcome |
+|---|---:|---|---|---|
+| **Phase 1** | 0 → 12,000 | `wikimedia/wikipedia` (`20231101.bn`) | `seq_len=128`, eff. batch `256`, `lr=3e-5`, `bf16` (~2.5–3h) | `val_loss=4.3644`, `val_masked_acc=0.2317` |
+| **Phase 2** | 12,000 → **18,000** | 65% `uonlp/CulturaX` (`bn`), 25% Bangladesh News, 10% `Bangla-TextBook` (NCTB) | MinHash + exact dedup, curriculum (`random`/`low`/`span`/`suffix`), `seq_len=128`, eff. batch `128`, `lr=1e-5` (~3.56h, 87.2M Phase-2 tokens) | **Selected checkpoint:** `loss=4.1352`, `masked_top1=0.2156`, `masked_top5=0.3528` |
+
+> **Why Step 18,000?** Training was also continued to step 22,000, where diagnostics showed a plateau and slight template drift. We release and showcase **Step 18,000**, which matched or outperformed Step 22,000 on both single-mask MRR (`0.4592` vs. `0.4533`) and simultaneous multi-mask MRR (`0.3338` vs. `0.3267`) and mean gold probability.
+
+---
+
+## Diagnostic Results (Step 18,000 vs. Unadapted BanglaBERT)
+
+### Cloze & Multi-Mask Diagnostics
+
+Evaluated with [`scripts/compare_checkpoint_cloze.py`](scripts/compare_checkpoint_cloze.py) (29 compatible single-mask prompts) and [`scripts/compare_checkpoint_multimask.py`](scripts/compare_checkpoint_multimask.py) (30 multi-mask prompts, one-pass):
+
+| Benchmark | Metric | `csebuetnlp/banglabert_generator` | **Step 18,000 (Ours)** |
+|---|---|---:|---:|
+| Single-Mask Cloze (29) | Top-1 Accuracy | 34.48% | **37.93%** |
+| Single-Mask Cloze (29) | Science Subset Accuracy | 40.00% | **60.00%** |
+| Single-Mask Cloze (29) | Mean Reciprocal Rank (MRR) | 0.4521 | **0.4592** |
+| Multi-Mask Cloze (30, 1-pass) | Exact Match | 3.33% | **10.00%** |
+| Multi-Mask Cloze (30, 1-pass) | Mean Gold Geometric Prob | 0.0332 | **0.0399** |
+
+### Sample Qualitative Outputs (Step 18,000, Greedy 10-Token Continuation)
+
+From our logged step-18,000 generation tests:
+
+* **Prompt:** `ঢাকা হলো` → `একটি শহর । যা দেশের জনসংখ্যাকে প্রভাবিত করে ।`
+* **Prompt:** `বাংলা ভাষা আমাদের` → `মাতৃভাষা । তাই আমরা বাংলা ভাষা ব্যবহার করতে চাই ।`
+* **Prompt:** `শিক্ষা মানুষের` → `জীবন, জীবিকা ও জীবনোন্নয়নে সাহায্য করে ।`
+* **Prompt:** `পদ্মা নদী বাংলাদেশের` → `অর্থনৈতিক ও সামাজিক অবস্থার উন্নয়নে গুরুত্বপূর্ণ ভূমিকা পালন করে ।`
+
+### Honest Limitations
+
+* **Short Coherent Horizon:** Because the model is only 34.9M parameters trained for ~7–8 hours (`seq_len=128`), 10–20 token continuations are locally grammatical, whereas longer generations (30+ tokens) often repeat formal phrases (e.g., `গুরুত্বপূর্ণ ভূমিকা পালন করে`, `নিশ্চিত করতে হবে`).
+* **Continuation Model, Not Instruct/QA:** It handles cloze completion and short Bangla continuation, not direct question answering or arithmetic reasoning.
+* **Scaling Potential:** A **full-week training run** (or adapting a larger bidirectional/causal Bangla model with dedicated span-corruption and stricter n-gram corpus filtering) is expected to substantially extend coherent generation length and diversity. See [`docs/PROJECT_LEARNINGS.md`](docs/PROJECT_LEARNINGS.md) and [`docs/FUTURE_SCOPE.md`](docs/FUTURE_SCOPE.md) for a detailed analysis.
+
+---
+
+## Inference Showcase (Google Colab & Hugging Face)
+
+Try the **Step 18,000** checkpoint directly in your browser without a local GPU using our interactive Colab notebook:
+
+* **Colab Notebook:** [`notebooks/bangla_mdlm_colab_showcase.ipynb`](notebooks/bangla_mdlm_colab_showcase.ipynb) ([Open in Colab](https://colab.research.google.com/github/ahetashamXDeadline/banglaBert-to-banglaDllm/blob/main/notebooks/bangla_mdlm_colab_showcase.ipynb))
+* **Hugging Face Model:** [`Ahetasham/banglabert-mdlm-step18000`](https://huggingface.co/Ahetasham/banglabert-mdlm-step18000)
+
+### Quick Local Inference (From Hugging Face or Local Checkpoint)
+
+```bash
+pip install -e ".[dev,banglabert]"
 ```
 
-The model is not explicitly time-conditioned. For an absorbing-mask process,
-the visible mask pattern supplies the corruption information and this
-time-independent denoiser is the efficient SUBS/MDLM-style parameterization.
-Cross-entropy is computed in FP32 even during BF16 training.
+Run iterative confidence-based generation:
 
-Sampling starts with `[MASK]` at every requested output position. At each
-step, the model predicts every unresolved position, then commits the
-highest-confidence predictions according to a linear reveal schedule. Tokens
-are never re-masked. This is a practical monotonic confidence sampler, **not an
-exact ancestral reverse-diffusion sampler**.
+```bash
+bangla-diffusion-sample \
+  --model Ahetasham/banglabert-mdlm-step18000 \
+  --prompt "বাংলা ভাষা আমাদের" \
+  --length 16 \
+  --steps 16 \
+  --temperature 0.0 \
+  --device cuda
+```
 
-## First-time research-PC workflow
+Run the **Quality-First Blockwise V2** sampler with adaptive remasking:
 
-This is the recommended order for your first use of the university machine:
+```bash
+bangla-diffusion-sample-v2 \
+  --model Ahetasham/banglabert-mdlm-step18000 \
+  --prompt "বাংলাদেশের কৃষি" \
+  --block-size 10 \
+  --blocks 3 \
+  --steps-per-block 10 \
+  --quality-first \
+  --device cuda
+```
 
-1. reserve the RTX 4090 and confirm that no other researcher is using it;
-2. complete every check in
-   [`test-your-pc-first.md`](test-your-pc-first.md);
-3. install the isolated project environment;
-4. select that environment in VS Code;
-5. run the complete two-update smoke test;
-6. inspect its checkpoint, generation, evaluation, VRAM, and temperature;
-7. record the exact real-run configuration;
-8. start the real training process in one VS Code terminal;
-9. monitor the GPU and disk from separate terminals;
-10. stop only through the `STOP_TRAINING` file or the 44-hour guard;
-11. resume from the newest complete checkpoint if interrupted;
-12. evaluate and sample before publishing.
+---
 
-Do not skip directly to the real training command. A Python/CUDA mismatch can
-otherwise waste the lab booking before producing a single checkpoint.
+## Reproducing Training From Scratch
 
-## Windows 11 + VS Code setup
+### 1. Environment Setup
 
-Use 64-bit Python **3.11** (3.12 is also supported), Git, a current NVIDIA
-driver, and VS Code with Microsoft's Python extension. The PyTorch wheel
-contains its CUDA runtime; a separate CUDA Toolkit is not required unless you
-plan to compile custom CUDA extensions.
-
-First confirm that this works in PowerShell:
+**Windows 11 (PowerShell, RTX 4090 / CUDA 12.8):**
 
 ```powershell
-nvidia-smi
-py -3.11 --version
-git --version
-code --version
-```
-
-For a complete hardware, disk, driver, Python, dependency, CUDA, and smoke-test
-acceptance procedure, follow
-[`test-your-pc-first.md`](test-your-pc-first.md). That document defines the
-pass/fail criteria for the research PC.
-
-From a fresh clone:
-
-```powershell
-git clone YOUR_REPOSITORY_URL
-Set-Location bangla-diffusion-lm
 Set-ExecutionPolicy -Scope Process Bypass
 .\scripts\setup_windows.ps1
-```
-
-The setup script creates `.venv`, installs the official PyTorch 2.11.0 CUDA
-12.8 wheel, installs all pinned project dependencies, and checks for an RTX
-4090-class GPU, CUDA, and BF16.
-
-In VS Code:
-
-1. run `code .` from the repository root or use **File → Open Folder**;
-2. install Microsoft's Python extension if permitted by lab policy;
-3. press `Ctrl+Shift+P`;
-4. choose **Python: Select Interpreter**;
-5. select `C:\ml\bangla-diffusion-lm\.venv\Scripts\python.exe`;
-6. open **Terminal → New Terminal**;
-7. run `python -c "import sys; print(sys.executable)"`;
-8. verify that it prints the `.venv\Scripts\python.exe` path.
-
-Activate the environment in later terminals:
-
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
 .\.venv\Scripts\Activate.ps1
 ```
 
-If activation is blocked by university policy, do not activate it; replace
-`python` below with `.\.venv\Scripts\python.exe`.
+**Linux (RTX 4090):**
 
-## Mandatory preflight
+```bash
+bash scripts/setup_4090.sh
+```
 
-Run this before committing GPU hours:
+**Preflight & Smoke Test (2 optimizer updates on `data/smoke_bn.txt`):**
 
 ```powershell
 .\scripts\run_smoke_test.ps1
 ```
 
-It verifies CUDA/BF16, runs unit and integration tests, downloads the pinned
-BanglaBERT model, checks the real Wikipedia stream, performs two smoke
-updates, saves a checkpoint, reloads the final model, generates text, and
-evaluates one mask rate. Smoke output is not expected to be high quality.
-Each invocation replaces only the disposable `runs\smoke` directory so that
-the preflight can be rerun cleanly; it never removes the real
-`runs\banglabert-mdlm` experiment.
+Or on Linux:
 
-The PC passes only if:
-
-- the doctor names the RTX 4090 and reports BF16 support;
-- pytest reports every test passed, including the CUDA test;
-- the smoke trainer reaches step 2 without NaN, Inf, or out-of-memory;
-- `runs\smoke\final\model.safetensors` exists;
-- `runs\smoke\conversion_report.json` has no missing or unexpected keys;
-- generation prints Bangla text;
-- evaluation returns finite JSON metrics.
-
-Check the files:
-
-```powershell
-Test-Path .\runs\smoke\final\model.safetensors
-Test-Path .\runs\smoke\conversion_report.json
-Get-Content .\runs\smoke\conversion_report.json
+```bash
+bash scripts/run_smoke_test.sh
 ```
 
-If the CUDA test is skipped, treat that as a failure on the research PC even
-if the rest of pytest is green.
-
-You can also audit and save the unchanged diffusion initialization:
-
-```powershell
-bangla-diffusion-convert --output converted\banglabert-diffusion-init
-```
-
-Inspect `converted\banglabert-diffusion-init\conversion_report.json`. For the
-default generator it must report:
-
-```text
-conversion_mode: native_generator_full_reuse
-parameter_count: 34877184
-missing_keys: []
-unexpected_keys: []
-input_output_embeddings_tied: true
-```
-
-## Arrange VS Code for the real run
-
-Keep the repository root open as the VS Code workspace. Create three
-PowerShell terminals and rename them from the terminal dropdown:
-
-- **TRAIN** — runs only the training command;
-- **GPU-MONITOR** — runs `nvidia-smi` monitoring;
-- **CONTROL** — checks disk, checkpoints, logs, and creates the stop file.
-
-In every terminal, confirm:
-
-```powershell
-Get-Location
-python -c "import sys; print(sys.executable)"
-```
-
-The location must be `C:\ml\bangla-diffusion-lm`, and the interpreter must be
-the project's `.venv`. Do not run training from `scripts`, `configs`, a
-OneDrive folder, or a second clone.
-
-Before starting, create a log folder and record the configuration checksum:
-
-```powershell
-New-Item -ItemType Directory -Force .\runs\logs
-Get-FileHash .\configs\4090_wikipedia.toml -Algorithm SHA256 |
-  Format-List |
-  Out-File .\runs\logs\config-sha256.txt
-
-python -m pip freeze |
-  Out-File .\runs\logs\installed-packages.txt
-
-nvidia-smi |
-  Out-File .\runs\logs\nvidia-smi-before-training.txt
-```
-
-These files make the experiment easier to reproduce in a paper or project
-report.
-
-## Train on Bangla Wikipedia
-
-The default dataset is the 344 MB `20231101.bn` snapshot from
-`wikimedia/wikipedia`. It streams from Hugging Face, reserves 512 documents
-for validation, normalizes using BanglaBERT's exact pipeline, filters
-low-Bengali records, and packs fixed 128-token sequences without padding.
-
-In the **TRAIN** terminal:
-
-```powershell
-$TrainingCommand = @(
-  '-m', 'accelerate.commands.launch',
-  '--num_processes', '1',
-  '--mixed_precision', 'bf16',
-  '-m', 'bangla_diffusion.train',
-  '--config', 'configs\4090_wikipedia.toml'
-)
-
-python @TrainingCommand 2>&1 |
-  Tee-Object -FilePath .\runs\logs\training-console.log
-
-if ($LASTEXITCODE -ne 0) {
-  throw "Training exited with code $LASTEXITCODE. Read runs\logs\training-console.log"
-}
-```
-
-The equivalent shorter command is:
+### 2. Phase 1: Bangla Wikipedia MDLM Adaptation (Steps 0 → 12,000)
 
 ```powershell
 python -m accelerate.commands.launch --num_processes 1 --mixed_precision bf16 `
-  -m bangla_diffusion.train `
-  --config configs\4090_wikipedia.toml
+  -m bangla_diffusion.train --config configs/4090_wikipedia.toml
 ```
 
-Use the logged version for the real experiment.
+### 3. Phase 2: 65/25/10 Multi-Domain Curriculum Continuation (Steps 12,000 → 18,000+)
 
-Default RTX 4090 profile:
-
-| Setting | Value |
-|---|---:|
-| micro-batch | 32 sequences |
-| sequence length | 128 tokens |
-| gradient accumulation | 8 |
-| effective batch | 256 sequences / 32,768 tokens |
-| precision | BF16 model math, FP32 loss |
-| gradient checkpointing | off |
-| DataLoader workers | 0 |
-| learning rate | 3e-5 |
-| warmup | 500 updates |
-| updates | at most 12,000 |
-| time guard | 44 cumulative hours |
-
-`num_workers = 0` is intentional: it is the safest deterministic Windows
-default and permits the corruption RNG to be checkpointed exactly. If Task
-Manager shows one CPU core saturated while the GPU is underused, try 2
-workers. Revert to 0 if worker startup, pickling, memory, or resume behavior
-is abnormal.
-
-Gradient checkpointing is off because this small model fits comfortably and
-checkpointing costs speed. If measured peak allocation exceeds 20 GiB, first
-set batch size to 16 and accumulation to 16. Only then enable
-`gradient_checkpointing = true`.
-
-The log includes `updates/s`, `vram_peak`, and reserved VRAM. After 200
-updates, estimate remaining time:
-
-```text
-remaining hours = (12000 - current_step) / updates_per_second / 3600
-```
-
-On an otherwise idle RTX 4090, a reasonable planning range is **0.4–1.5
-updates/s** and roughly **3–10 hours** for 12,000 updates. Dataset/network and
-deterministic-kernel overhead can make it slower. Treat this as an estimate,
-not a benchmark; the 44-hour guard is authoritative.
-
-Expected memory for batch 32 × length 128 is approximately **4–8 GiB
-allocated** and **6–10 GiB reserved**. The training log reports the real
-number for your exact driver/PyTorch build.
-
-## Monitor and maintain the run
-
-### GPU monitoring
-
-In **GPU-MONITOR**:
+See [`docs/README_PHASE2.md`](docs/README_PHASE2.md) for the full step-by-step data snapshot, deduplication, audit, pilot gate, and resume commands:
 
 ```powershell
-nvidia-smi -l 2
+pip install -r .\requirements-phase2.txt
+python .\scripts\protect_phase1_baseline.py --config .\configs\phase2_10k.json
+python .\scripts\phase2_data.py --config .\configs\phase2_10k.json --step all
+python -m bangla_diffusion.doctor_phase2 --config .\configs\phase2_10k.json --require-cuda
+python -m bangla_diffusion.train_phase2 --config .\configs\phase2_10k.json
 ```
 
-For a persistent CSV log instead:
+### 4. Reproducible Evaluation Scripts
 
-```powershell
-nvidia-smi --query-gpu=timestamp,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw --format=csv -l 30 |
-  Tee-Object -FilePath .\runs\logs\gpu-monitor.csv
+```bash
+python scripts/compare_checkpoint_cloze.py \
+  --model original=csebuetnlp/banglabert_generator \
+  --model step18k=runs/banglabert-mdlm-phase2-10k/step-18000/model
+
+python scripts/compare_checkpoint_multimask.py \
+  --model original=csebuetnlp/banglabert_generator \
+  --model step18k=runs/banglabert-mdlm-phase2-10k/step-18000/model
 ```
 
-Normal observations:
+### 5. Running the Test Suite
 
-- one Python training process;
-- GPU utilization repeatedly rises during training;
-- VRAM remains comfortably below 24 GB;
-- `vram_peak` appears in the training log;
-- checkpoints appear every 500 optimizer updates;
-- validation runs every 500 updates.
-
-Investigate before continuing if utilization stays near zero for several
-minutes, memory approaches the full card, the temperature exceeds the lab's
-approved range, another user starts a GPU process, disk becomes nearly full,
-or the training log stops changing.
-
-### Disk and checkpoint monitoring
-
-In **CONTROL**:
-
-```powershell
-Get-PSDrive C
-Get-ChildItem .\runs\banglabert-mdlm -Directory |
-  Sort-Object LastWriteTime -Descending |
-  Select-Object -First 10 Name, LastWriteTime
-
-Get-Content .\runs\logs\training-console.log -Tail 30
+```bash
+python -m pytest -ra
+python -m unittest discover -s tests -p "test_sample_blockwise*.py" -v
 ```
 
-Inspect the newest completed checkpoint:
+### 6. Hosting the Step-18000 Model on Hugging Face
 
-```powershell
-$LatestCheckpoint = Get-ChildItem .\runs\banglabert-mdlm -Directory -Filter 'step-*' |
-  Sort-Object {[int]($_.Name -replace 'step-','')} -Descending |
-  Select-Object -First 1
-
-$LatestCheckpoint.FullName
-Get-Content (Join-Path $LatestCheckpoint.FullName 'trainer_state.json')
-Test-Path (Join-Path $LatestCheckpoint.FullName 'model\model.safetensors')
-```
-
-Do not rename, move, synchronize, upload, or manually edit a checkpoint while
-the trainer is writing it. Wait until the training terminal resumes logging
-steps after the save.
-
-### Safe manual stop
-
-Do **not** close VS Code, click the terminal trash icon, sign out, reboot, or
-press `Ctrl+C` in the **TRAIN** terminal during normal operation. Those actions
-can stop between checkpoints.
-
-To request a clean stop, create the configured stop file from **CONTROL**:
-
-```powershell
-New-Item -ItemType File -Path .\STOP_TRAINING -Force
-```
-
-The trainer checks this after the current optimizer update. It then saves a
-resumable checkpoint if needed, writes `final`, and prints:
-
-```text
-Detected STOP_TRAINING; saving step ... and stopping cleanly.
-Finished. Final model: runs\banglabert-mdlm\final
-```
-
-Wait for that message and the PowerShell prompt to return. Then remove the
-stop file before any resume:
-
-```powershell
-Remove-Item .\STOP_TRAINING
-```
-
-If the process crashes or power is lost, do not delete anything. Resume from
-the newest checkpoint whose `trainer_state.json` and
-`model\model.safetensors` both exist.
-
-### Daily lab-session checklist
-
-Before each resumed session:
-
-```powershell
-Set-Location C:\ml\bangla-diffusion-lm
-Set-ExecutionPolicy -Scope Process Bypass
-.\.venv\Scripts\Activate.ps1
-Remove-Item .\STOP_TRAINING -ErrorAction SilentlyContinue
-python -m bangla_diffusion.doctor --require-4090
-nvidia-smi
-Get-PSDrive C
-```
-
-Confirm that no one else is using the card and that the machine has no planned
-restart. Do not change dependencies, configuration, worker count, model
-revision, or dataset settings in the middle of a run.
-
-## Train on local data
-
-Put one Bangla document or paragraph per UTF-8 line in:
-
-```text
-data\train_bn.txt
-data\validation_bn.txt
-```
-
-Then run:
-
-```powershell
-python -m accelerate.commands.launch --num_processes 1 --mixed_precision bf16 `
-  -m bangla_diffusion.train `
-  --config configs\4090_local.toml
-```
-
-JSON Lines is supported by setting `source = "jsonl"` and pointing
-`text_column` at the text field. Local training records receive a
-deterministic bounded-memory shuffle. Paths in TOML are relative to the
-project directory, so always launch commands from the repository root.
-
-## Resume safely
-
-Checkpoints are `runs\banglabert-mdlm\step-N`; the latest three are retained.
-First identify the newest complete one:
-
-```powershell
-$LatestCheckpoint = Get-ChildItem .\runs\banglabert-mdlm -Directory -Filter 'step-*' |
-  Where-Object {
-    (Test-Path (Join-Path $_.FullName 'trainer_state.json')) -and
-    (Test-Path (Join-Path $_.FullName 'model\model.safetensors'))
-  } |
-  Sort-Object {[int]($_.Name -replace 'step-','')} -Descending |
-  Select-Object -First 1
-
-$LatestCheckpoint.FullName
-Get-Content (Join-Path $LatestCheckpoint.FullName 'trainer_state.json')
-```
-
-Copy the original TOML and add only `resume_from`. Forward slashes are used
-inside TOML to avoid backslash escape problems:
-
-```powershell
-Copy-Item .\configs\4090_wikipedia.toml .\configs\4090_wikipedia_resume.toml
-$ResumePath = "runs/banglabert-mdlm/$($LatestCheckpoint.Name)"
-Add-Content .\configs\4090_wikipedia_resume.toml `
-  "resume_from = `"$ResumePath`""
-```
-
-The resulting final line looks like:
-
-```toml
-resume_from = "runs/banglabert-mdlm/step-6000"
-```
-
-Make sure the stop file is absent:
-
-```powershell
-Remove-Item .\STOP_TRAINING -ErrorAction SilentlyContinue
-```
-
-Then run:
-
-```powershell
-python -m accelerate.commands.launch --num_processes 1 --mixed_precision bf16 `
-  -m bangla_diffusion.train `
-  --config configs\4090_wikipedia_resume.toml 2>&1 |
-  Tee-Object -FilePath .\runs\logs\training-resume-console.log
-```
-
-The code restores model,
-optimizer, scheduler, mixed-precision scaler, global RNG, corruption RNG, and
-cumulative elapsed time. It rejects changed hyperparameters to prevent an
-incompatible scheduler or optimizer resume.
-
-Do not change `max_steps`, batch size, accumulation, learning rate, seed,
-dataset, source revision, or time limit in the resume copy. If the trainer
-reports that the resume config differs, compare it to
-`runs\banglabert-mdlm\resolved_config.json` rather than bypassing the check.
-
-One limitation remains: the packed streaming dataset iterator itself is not
-serializable, so it restarts at the beginning of its deterministic shuffled
-stream. Some data can repeat after a resume. Optimizer progress does not
-restart, and the different restored corruption RNG avoids replaying identical
-noise.
-
-## Verify a completed training run
-
-Training is complete only after the terminal prints `Finished` and returns to
-PowerShell. Verify the expected artifacts:
-
-```powershell
-Test-Path .\runs\banglabert-mdlm\final\model.safetensors
-Test-Path .\runs\banglabert-mdlm\final\config.json
-Test-Path .\runs\banglabert-mdlm\final\tokenizer.json
-Test-Path .\runs\banglabert-mdlm\conversion_report.json
-Test-Path .\runs\banglabert-mdlm\resolved_config.json
-
-Get-ChildItem .\runs\banglabert-mdlm\final
-Get-Content .\runs\banglabert-mdlm\conversion_report.json
-Get-Content .\runs\banglabert-mdlm\resolved_config.json
-```
-
-All `Test-Path` commands must be `True`. Copy the logs, configuration,
-evaluation JSON, selected generations, exact final step, and measured peak
-VRAM into your research notes. Do not claim the scheduled 12,000 steps if the
-44-hour guard or a manual stop ended earlier; use the actual completed step.
-
-Create checksums before copying or uploading:
-
-```powershell
-Get-FileHash .\runs\banglabert-mdlm\final\model.safetensors -Algorithm SHA256 |
-  Format-List |
-  Out-File .\runs\logs\final-model-sha256.txt
-
-Get-FileHash .\runs\banglabert-mdlm\resolved_config.json -Algorithm SHA256 |
-  Format-List |
-  Out-File .\runs\logs\resolved-config-sha256.txt
-```
-
-## Evaluate
-
-Evaluate reproducibly at fixed corruption rates:
-
-```powershell
-bangla-diffusion-evaluate `
-  --model runs\banglabert-mdlm\final `
-  --config configs\4090_wikipedia.toml `
-  --mask-rates 0.15 0.50 0.90 `
-  --batches 50 `
-  --device cuda `
-  --output runs\banglabert-mdlm\evaluation.json
-```
-
-This reports masked-token cross-entropy and masked-token accuracy. Compare
-against the unadapted output from `bangla-diffusion-convert`; a project result
-should show lower loss at medium/high mask rates and improved qualitative
-generation.
-
-## Generate
-
-Greedy, reproducible prefix completion:
-
-```powershell
-bangla-diffusion-sample `
-  --model runs\banglabert-mdlm\final `
-  --prompt "বাংলাদেশের ইতিহাসে" `
-  --length 64 `
-  --steps 64 `
-  --temperature 0 `
-  --device cuda
-```
-
-Diverse generation:
-
-```powershell
-bangla-diffusion-sample `
-  --model runs\banglabert-mdlm\final `
-  --prompt "একদিন সকালে" `
-  --length 80 `
-  --steps 40 `
-  --temperature 0.8 `
-  --top-k 50 `
-  --seed 7 `
-  --device cuda
-```
-
-`--device cpu` is supported for debugging. Output length is a fixed token
-budget, not an autoregressive maximum. The model is a corpus model, not a chat
-assistant, and factual accuracy is not guaranteed.
-
-## Publish to Hugging Face
-
-Training creates a Hugging Face-compatible `final` folder and model card.
-Review samples and evaluation first, then edit the card with your name,
-measured metrics, dataset details, and limitations.
-
-```powershell
+```bash
 hf auth login
-hf upload YOUR_USERNAME/banglabert-masked-diffusion `
-  runs\banglabert-mdlm\final .
+hf upload Ahetasham/banglabert-mdlm-step18000 hf_export/step-18000 .
 ```
 
-Upload `final`, not `step-N`; checkpoints include optimizer state and are much
-larger. The project code is MIT-licensed, but the upstream BanglaBERT model and
-normalizer are restricted to non-commercial research under CC BY-NC-SA 4.0.
-Keep their attribution and license when publishing.
+---
 
-## Reproducibility
-
-- the source model is pinned to commit
-  `6b36cf4fab487a50c1a44d7f12af563c75a9a846`;
-- the normalizer is pinned to commit
-  `d405944dde5ceeacb7c2fd3245ae2a9dea5f35c9`;
-- Python packages are exact-pinned and the Windows PyTorch wheel is pinned;
-- dataset shuffle, model, sampling, and corruption have explicit seeds;
-- validation resets its private corruption RNG before every evaluation;
-- deterministic PyTorch algorithms and cuBLAS workspace configuration are
-  enabled by default;
-- resolved configuration and transfer details are saved with every run.
-
-Exact bitwise equality is expected only on the same OS, GPU architecture,
-PyTorch/CUDA build, configuration, and worker count. Cross-device floating
-point results can differ.
-
-## Troubleshooting
-
-### `CUDA is not available`
-
-Run `nvidia-smi`. If that fails, install/update the NVIDIA driver through the
-lab administrator. If it works, ensure VS Code selected `.venv`, then rerun
-`scripts\setup_windows.ps1`. `bangla-diffusion-doctor` reports a CPU-only
-PyTorch install explicitly.
-
-### PowerShell says scripts are disabled
-
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-```
-
-This changes policy only for the current PowerShell process.
-
-### `normalizer is not installed`
-
-Rerun:
-
-```powershell
-python -m pip install -e ".[banglabert]"
-```
-
-`normalizer = "unicode"` is a diagnostic fallback, but it changes preprocessing
-from the original BanglaBERT pipeline.
-
-### `Training produced zero batches`
-
-Check UTF-8 encoding, `text_column`, file paths, internet access, and
-`min_bengali_fraction`. A local corpus also needs enough tokens to create at
-least one full sequence.
-
-### CUDA out of memory
-
-Close other GPU processes. Change batch size 32 → 16 and accumulation 8 → 16.
-If necessary, enable gradient checkpointing. Do not reduce sequence length
-below 128 for the main reported experiment unless you document the change.
-
-### Loss is NaN or Inf
-
-Do not use FP16 on the 4090; keep BF16. Restore the latest healthy checkpoint,
-inspect corpus encoding, reduce learning rate to `2e-5`, and rerun the smoke
-test. The trainer stops immediately on a non-finite logged loss.
-
-### Hugging Face download fails
-
-Confirm the lab machine can reach `huggingface.co`. The first run downloads
-the model, tokenizer, normalizer source, and dataset metadata. Subsequent runs
-use the local cache.
-
-### Generation is repetitive
-
-Two smoke updates cannot improve generation. Compare 32–64 steps, use
-temperature 0.7–0.9, and evaluate the full checkpoint. A 12,000-step compact
-adaptation is still not equivalent to large-scale generative pretraining.
-
-### `Stop file already exists`
-
-The previous manual stop marker was not removed. If no trainer is currently
-running and you really intend to start/resume:
-
-```powershell
-Remove-Item .\STOP_TRAINING
-```
-
-Never remove it merely to silence the message while another training process
-is shutting down.
-
-### VS Code or the PC closed unexpectedly
-
-Reopen the same repository, activate `.venv`, run the doctor, inspect the
-newest complete `step-N`, and follow **Resume safely**. Do not start a new run
-with the original configuration because it would reload the base model rather
-than the checkpoint.
-
-### The CUDA test is skipped
-
-On the target PC this is a failed preflight. Verify the selected interpreter,
-the PyTorch CUDA build, and `torch.cuda.is_available()`. Do not begin the real
-run until the CUDA test executes and passes.
-
-## Repository layout
+## Repository Layout & Documentation
 
 ```text
-bangla-diffusion-lm/
-├── configs/
-│   ├── 4090_local.toml
-│   ├── 4090_wikipedia.toml
-│   └── smoke.toml
+banglaBert-to-banglaDllm/
+├── .github/workflows/ci.yml  # Automated unit test matrix (Python 3.11 & 3.12)
+├── configs/                  # Training configs (smoke, Phase 1 Wikipedia/local, Phase 2 JSON)
 ├── data/
-│   └── smoke_bn.txt
-├── scripts/
-│   ├── run_smoke_test.ps1
-│   ├── run_smoke_test.sh
-│   ├── setup_4090.sh
-│   └── setup_windows.ps1
-├── src/bangla_diffusion/
-│   ├── config.py
-│   ├── convert.py
-│   ├── data.py
-│   ├── diffusion.py
-│   ├── doctor.py
-│   ├── evaluate.py
-│   ├── model.py
-│   ├── normalization.py
-│   ├── sample.py
-│   └── train.py
-├── tests/
-├── AUDIT_REPORT.md
-├── LICENSE
+│   └── smoke_bn.txt          # Minimal Bangla corpus for reproducible 2-step smoke tests
+├── docs/                     # Audit, Phase 2 guide, empirical learnings, and roadmap
+├── notebooks/
+│   └── bangla_mdlm_colab_showcase.ipynb  # Google Colab inference & denoising demo
+├── scripts/                  # Setup, smoke tests, Phase 2 data prep, and comparison tools
+├── src/bangla_diffusion/     # Core package (conversion, MDLM training, curriculum, V1/V2 samplers)
+├── tests/                    # Unit & integration tests
 ├── pyproject.toml
-├── README.md
-├── test-your-pc-first.md
-└── requirements.txt
+├── requirements.txt
+└── requirements-phase2.txt
 ```
+
+| Document | Purpose |
+|---|---|
+| [`docs/AUDIT_REPORT.md`](docs/AUDIT_REPORT.md) | Mathematical & implementation audit of MDLM objective, weight reuse, and numerical stability |
+| [`docs/README_PHASE2.md`](docs/README_PHASE2.md) | Complete Phase-2 data snapshot, MinHash deduplication, pilot gate, and training runbook |
+| [`docs/DESIGN_MAPPING_PHASE2.md`](docs/DESIGN_MAPPING_PHASE2.md) | Design decisions mapping Phase-2 curriculum and checkpoint isolation |
+| [`docs/PROJECT_LEARNINGS.md`](docs/PROJECT_LEARNINGS.md) | 23 empirical findings (including negative SFT results, template bias, and plateau analysis) |
+| [`docs/FUTURE_SCOPE.md`](docs/FUTURE_SCOPE.md) | Roadmap for held-out span benchmarks, corpus balancing, adaptive test-time compute, and scaling |
+| [`docs/test-your-pc-first.md`](docs/test-your-pc-first.md) | Hardware, CUDA/BF16, and smoke-test acceptance checklist |
+
+---
 
 ## References
 
-- [BanglaBERT paper](https://arxiv.org/abs/2101.00204)
-- [official BanglaBERT repository](https://github.com/csebuetnlp/banglabert)
-- [official Bangla normalizer](https://github.com/csebuetnlp/normalizer)
-- [DiffusionBERT paper and code](https://github.com/Hzfinfdu/Diffusion-BERT)
-- [MDLM paper](https://arxiv.org/abs/2406.07524)
-- [MDLM reference implementation](https://github.com/kuleshov-group/mdlm)
-- [ModernBERT diffusion experiment](https://huggingface.co/johnowhitaker/modernbert-diffusion)
+If you build on this project, please cite the foundational works that enabled it:
 
-## Complete serial command sheet
+* **LLaDA:** Nie, S., Zhu, F., You, Z., Zhang, X., Ou, J., Hu, J., Zhou, J., Lin, Y., Wen, J.-R., & Li, C. (2025). *Large Language Diffusion Models*. [arXiv:2502.09992](https://arxiv.org/abs/2502.09992)
+* **MDLM:** Sahoo, S. S., Arriola, M., Schiff, Y., Gokaslan, A., Marroquin, E., Chiu, J. T., Rush, A., & Kuleshov, V. (2024). *Simple and Effective Masked Diffusion Language Models*. NeurIPS 2024. [arXiv:2406.07524](https://arxiv.org/abs/2406.07524)
+* **DiffuLLaMA:** Gong, S., Agarwal, S., Zhang, Y., Ye, J., Zheng, L., Li, M., An, C., Zhao, P., Bi, W., Han, J., Peng, H., & Kong, L. (2025). *Scaling Diffusion Language Models via Adaptation from Autoregressive Models*. ICLR 2025. [arXiv:2410.17891](https://arxiv.org/abs/2410.17891)
+* **SEDD:** Lou, A., Meng, C., & Ermon, S. (2024). *Discrete Diffusion Modeling by Estimating the Ratios of the Data Distribution*. ICML 2024. [arXiv:2310.16834](https://arxiv.org/abs/2310.16834)
+* **DiffusionBERT:** He, Z., Sun, T., Tang, Q., Wang, K., Huang, X., & Qiu, X. (2023). *DiffusionBERT: Improving Generative Masked Language Models with Diffusion Models*. ACL 2023. [arXiv:2211.15029](https://arxiv.org/abs/2211.15029)
+* **BanglaBERT:** Bhattacharjee, A., Hasan, T., Ahmad, W. U., Samin, K., Islam, M. S., Iqbal, A., Rahman, M. S., & Shahriyar, R. (2022). *BanglaBERT: Language Model Pretraining and Benchmarks for Low-Resource Language Understanding Evaluation in Bangla*. Findings of NAACL 2022. [arXiv:2101.00204](https://arxiv.org/abs/2101.00204)
 
-This is the condensed command sequence to use in the lab after reading the
-explanations above and `test-your-pc-first.md`.
+---
 
-### A. First PowerShell session: inspect and install
+## License & Attribution
 
-Run from the folder containing `bangla-diffusion-lm.zip`:
+* **Repository Code:** Released under the [MIT License](LICENSE).
+* **Model Weights & Normalizer:** Derived from [`csebuetnlp/banglabert_generator`](https://huggingface.co/csebuetnlp/banglabert_generator) and [`csebuetnlp/normalizer`](https://github.com/csebuetnlp/normalizer), which are licensed under **CC BY-NC-SA 4.0** (non-commercial research use; attribution and share-alike terms apply to published checkpoints).
 
-```powershell
-nvidia-smi
-nvidia-smi --query-gpu=index,name,driver_version,memory.total,memory.used,temperature.gpu,power.draw --format=csv
-nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv
-Get-PSDrive -PSProvider FileSystem
-Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer,Model,@{Name='RAM_GB';Expression={[math]::Round($_.TotalPhysicalMemory/1GB,1)}}
-git --version
-py -0p
-py -3.11 --version
-code --version
+## Citing This Project
 
-New-Item -ItemType Directory -Force C:\ml
-Expand-Archive -Path .\bangla-diffusion-lm.zip -DestinationPath C:\ml -Force
-Set-Location C:\ml\bangla-diffusion-lm
-
-Set-ExecutionPolicy -Scope Process Bypass
-.\scripts\setup_windows.ps1
-code .
-```
-
-### B. VS Code CONTROL terminal: activate and preflight
-
-```powershell
-Set-Location C:\ml\bangla-diffusion-lm
-Set-ExecutionPolicy -Scope Process Bypass
-.\.venv\Scripts\Activate.ps1
-
-python -c "import sys; print(sys.executable); print(sys.version)"
-python -m pip check
-python -m bangla_diffusion.doctor --require-4090
-python -c "import torch; print('torch=',torch.__version__); print('cuda_build=',torch.version.cuda); print('cuda_available=',torch.cuda.is_available()); print('gpu=',torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'NONE'); print('vram_gib=',round(torch.cuda.get_device_properties(0).total_memory/1024**3,1) if torch.cuda.is_available() else 0); print('bf16=',torch.cuda.is_bf16_supported() if torch.cuda.is_available() else False)"
-
-.\scripts\run_smoke_test.ps1
-Test-Path .\runs\smoke\final\model.safetensors
-Test-Path .\runs\smoke\conversion_report.json
-Get-Content .\runs\smoke\conversion_report.json
-
-bangla-diffusion-convert --output converted\banglabert-diffusion-init
-Get-Content .\converted\banglabert-diffusion-init\conversion_report.json
-```
-
-### C. CONTROL terminal: record the real-run environment
-
-```powershell
-New-Item -ItemType Directory -Force .\runs\logs
-Get-FileHash .\configs\4090_wikipedia.toml -Algorithm SHA256 | Format-List | Out-File .\runs\logs\config-sha256.txt
-python -m pip freeze | Out-File .\runs\logs\installed-packages.txt
-nvidia-smi | Out-File .\runs\logs\nvidia-smi-before-training.txt
-Remove-Item .\STOP_TRAINING -ErrorAction SilentlyContinue
-```
-
-### D. TRAIN terminal: start the real run
-
-```powershell
-Set-Location C:\ml\bangla-diffusion-lm
-Set-ExecutionPolicy -Scope Process Bypass
-.\.venv\Scripts\Activate.ps1
-
-python -m accelerate.commands.launch --num_processes 1 --mixed_precision bf16 `
-  -m bangla_diffusion.train `
-  --config configs\4090_wikipedia.toml 2>&1 |
-  Tee-Object -FilePath .\runs\logs\training-console.log
-
-if ($LASTEXITCODE -ne 0) {
-  throw "Training failed. Read runs\logs\training-console.log"
+```bibtex
+@misc{shifat2026banglamdlm,
+  author       = {Ahetasham Shifat},
+  title        = {BanglaBERT to Bangla Masked Diffusion Language Model},
+  year         = {2026},
+  howpublished = {\url{https://github.com/ahetashamXDeadline/banglaBert-to-banglaDllm}},
+  note         = {Step-18000 checkpoint hosted at \url{https://huggingface.co/Ahetasham/banglabert-mdlm-step18000}}
 }
-```
-
-### E. GPU-MONITOR terminal: monitor while D is running
-
-```powershell
-Set-Location C:\ml\bangla-diffusion-lm
-nvidia-smi --query-gpu=timestamp,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw --format=csv -l 30 |
-  Tee-Object -FilePath .\runs\logs\gpu-monitor.csv
-```
-
-Press `Ctrl+C` in **GPU-MONITOR** after training ends.
-
-### F. CONTROL terminal: check progress
-
-```powershell
-Get-PSDrive C
-Get-Content .\runs\logs\training-console.log -Tail 30
-
-$LatestCheckpoint = Get-ChildItem .\runs\banglabert-mdlm -Directory -Filter 'step-*' |
-  Sort-Object {[int]($_.Name -replace 'step-','')} -Descending |
-  Select-Object -First 1
-
-$LatestCheckpoint.FullName
-Get-Content (Join-Path $LatestCheckpoint.FullName 'trainer_state.json')
-Test-Path (Join-Path $LatestCheckpoint.FullName 'model\model.safetensors')
-```
-
-### G. CONTROL terminal: request a safe early stop only if needed
-
-```powershell
-New-Item -ItemType File -Path .\STOP_TRAINING -Force
-```
-
-Wait for `Finished` in **TRAIN**, then:
-
-```powershell
-Remove-Item .\STOP_TRAINING
-```
-
-### H. Resume after interruption
-
-```powershell
-Set-Location C:\ml\bangla-diffusion-lm
-Set-ExecutionPolicy -Scope Process Bypass
-.\.venv\Scripts\Activate.ps1
-Remove-Item .\STOP_TRAINING -ErrorAction SilentlyContinue
-python -m bangla_diffusion.doctor --require-4090
-
-$LatestCheckpoint = Get-ChildItem .\runs\banglabert-mdlm -Directory -Filter 'step-*' |
-  Where-Object {
-    (Test-Path (Join-Path $_.FullName 'trainer_state.json')) -and
-    (Test-Path (Join-Path $_.FullName 'model\model.safetensors'))
-  } |
-  Sort-Object {[int]($_.Name -replace 'step-','')} -Descending |
-  Select-Object -First 1
-
-Copy-Item .\configs\4090_wikipedia.toml .\configs\4090_wikipedia_resume.toml -Force
-$ResumePath = "runs/banglabert-mdlm/$($LatestCheckpoint.Name)"
-Add-Content .\configs\4090_wikipedia_resume.toml "resume_from = `"$ResumePath`""
-
-python -m accelerate.commands.launch --num_processes 1 --mixed_precision bf16 `
-  -m bangla_diffusion.train `
-  --config configs\4090_wikipedia_resume.toml 2>&1 |
-  Tee-Object -FilePath .\runs\logs\training-resume-console.log
-```
-
-### I. Verify, evaluate, and generate after training
-
-```powershell
-Test-Path .\runs\banglabert-mdlm\final\model.safetensors
-Test-Path .\runs\banglabert-mdlm\final\config.json
-Test-Path .\runs\banglabert-mdlm\final\tokenizer.json
-Get-Content .\runs\banglabert-mdlm\conversion_report.json
-Get-Content .\runs\banglabert-mdlm\resolved_config.json
-
-bangla-diffusion-evaluate `
-  --model runs\banglabert-mdlm\final `
-  --config configs\4090_wikipedia.toml `
-  --mask-rates 0.15 0.50 0.90 `
-  --batches 50 `
-  --device cuda `
-  --output runs\banglabert-mdlm\evaluation.json
-
-bangla-diffusion-sample `
-  --model runs\banglabert-mdlm\final `
-  --prompt "বাংলাদেশের ইতিহাসে" `
-  --length 64 `
-  --steps 64 `
-  --temperature 0 `
-  --device cuda
-
-bangla-diffusion-sample `
-  --model runs\banglabert-mdlm\final `
-  --prompt "একদিন সকালে" `
-  --length 80 `
-  --steps 40 `
-  --temperature 0.8 `
-  --top-k 50 `
-  --seed 7 `
-  --device cuda
-
-Get-FileHash .\runs\banglabert-mdlm\final\model.safetensors -Algorithm SHA256 |
-  Format-List |
-  Out-File .\runs\logs\final-model-sha256.txt
-```
-
-### J. Publish only after reviewing results
-
-```powershell
-hf auth login
-hf upload YOUR_USERNAME/banglabert-masked-diffusion `
-  runs\banglabert-mdlm\final .
 ```

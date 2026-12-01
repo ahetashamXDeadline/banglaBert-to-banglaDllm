@@ -187,7 +187,7 @@ For a Git repository:
 ```powershell
 New-Item -ItemType Directory -Force C:\ml
 Set-Location C:\ml
-git clone YOUR_REPOSITORY_URL bangla-diffusion-lm
+git clone https://github.com/ahetashamXDeadline/banglaBert-to-banglaDllm.git bangla-diffusion-lm
 Set-Location C:\ml\bangla-diffusion-lm
 ```
 
