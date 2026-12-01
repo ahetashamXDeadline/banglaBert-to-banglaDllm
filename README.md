@@ -1,7 +1,7 @@
 # BanglaBERT → Bangla Masked Diffusion Language Model (dLLM)
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/ahetashamXDeadline/banglaBert-to-banglaDllm/blob/main/notebooks/bangla_mdlm_colab_showcase.ipynb)
-[![Hugging Face Model](https://img.shields.io/badge/🤗%20Hugging%20Face-Ahetasham%2Fbanglabert--mdlm--step18000-yellow)](https://huggingface.co/Ahetasham/banglabert-mdlm-step18000)
+[![Hugging Face Model](https://img.shields.io/badge/Hugging%20Face-banglabert--mdlm--step18000-FFD21E?logo=huggingface&logoColor=black)](https://huggingface.co/Ahetasham/banglabert-mdlm-step18000)
 [![CI](https://github.com/ahetashamXDeadline/banglaBert-to-banglaDllm/actions/workflows/ci.yml/badge.svg)](https://github.com/ahetashamXDeadline/banglaBert-to-banglaDllm/actions/workflows/ci.yml)
 [![Base Model](https://img.shields.io/badge/Base-csebuetnlp%2Fbanglabert__generator-blue)](https://huggingface.co/csebuetnlp/banglabert_generator)
 [![License: MIT (Code)](https://img.shields.io/badge/Code%20License-MIT-green.svg)](LICENSE)
@@ -114,11 +114,11 @@ Evaluated with [`scripts/compare_checkpoint_cloze.py`](scripts/compare_checkpoin
 
 | Benchmark | Metric | `csebuetnlp/banglabert_generator` | **Step 18,000 (Ours)** |
 |---|---|---:|---:|
-| Single-Mask Cloze (29) | Top-1 Accuracy | 34.48% | **37.93%** |
-| Single-Mask Cloze (29) | Science Subset Accuracy | 40.00% | **60.00%** |
-| Single-Mask Cloze (29) | Mean Reciprocal Rank (MRR) | 0.4521 | **0.4592** |
-| Multi-Mask Cloze (30, 1-pass) | Exact Match | 3.33% | **10.00%** |
-| Multi-Mask Cloze (30, 1-pass) | Mean Gold Geometric Prob | 0.0332 | **0.0399** |
+| Single-Mask Cloze (29 prompts) | Top-1 Accuracy | 34.48% (10/29) | **37.93% (11/29)** |
+| Single-Mask Cloze (`n=5` science) | Science Subset Accuracy | 40.00% (2/5) | **60.00% (3/5)** |
+| Single-Mask Cloze (29 prompts) | Mean Reciprocal Rank (MRR) | 0.4521 | **0.4592** |
+| Multi-Mask Cloze (30 prompts, 1-pass) | Exact Match | 3.33% (1/30) | **10.00% (3/30)** |
+| Multi-Mask Cloze (30 prompts, 1-pass) | Mean Gold Geometric Prob | 0.0332 | **0.0399** |
 
 ### Sample Qualitative Outputs (Step 18,000, Greedy 10-Token Continuation)
 
@@ -133,7 +133,8 @@ From our logged step-18,000 generation tests:
 
 * **Short Coherent Horizon:** Because the model is only 34.9M parameters trained for ~7–8 hours (`seq_len=128`), 10–20 token continuations are locally grammatical, whereas longer generations (30+ tokens) often repeat formal phrases (e.g., `গুরুত্বপূর্ণ ভূমিকা পালন করে`, `নিশ্চিত করতে হবে`).
 * **Continuation Model, Not Instruct/QA:** It handles cloze completion and short Bangla continuation, not direct question answering or arithmetic reasoning.
-* **Scaling Potential:** A **full-week training run** (or adapting a larger bidirectional/causal Bangla model with dedicated span-corruption and stricter n-gram corpus filtering) is expected to substantially extend coherent generation length and diversity. See [`docs/PROJECT_LEARNINGS.md`](docs/PROJECT_LEARNINGS.md) and [`docs/FUTURE_SCOPE.md`](docs/FUTURE_SCOPE.md) for a detailed analysis.
+* **Diagnostic Scale:** The cloze comparisons above are small handcrafted diagnostic sets (`29` and `30` prompts), not a full held-out perplexity/BLEU benchmark.
+* **Full-Week Scaling Outlook:** This 7–8h proof-of-concept shows the MDLM conversion objective works cleanly; scaling to a **full-week training budget** with a larger Bangla backbone, longer context (`seq_len=512`), stricter n-gram corpus filtering, and span-corruption schedules (detailed in [`docs/FUTURE_SCOPE.md`](docs/FUTURE_SCOPE.md)) is a direct next step toward fluent long-form Bangla diffusion generation. See also [`docs/PROJECT_LEARNINGS.md`](docs/PROJECT_LEARNINGS.md).
 
 ---
 
