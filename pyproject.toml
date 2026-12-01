@@ -24,9 +24,14 @@ banglabert = [
 
 [project.scripts]
 bangla-diffusion-train = "bangla_diffusion.train:main"
+bangla-diffusion-train-phase2 = "bangla_diffusion.train_phase2:main"
 bangla-diffusion-sample = "bangla_diffusion.sample:main"
+bangla-diffusion-sample-blockwise = "bangla_diffusion.sample_blockwise:main"
+bangla-diffusion-sample-v2 = "bangla_diffusion.sample_blockwise_v2:main"
 bangla-diffusion-doctor = "bangla_diffusion.doctor:main"
+bangla-diffusion-doctor-phase2 = "bangla_diffusion.doctor_phase2:main"
 bangla-diffusion-evaluate = "bangla_diffusion.evaluate:main"
+bangla-diffusion-evaluate-phase2 = "bangla_diffusion.evaluate_phase2:main"
 bangla-diffusion-convert = "bangla_diffusion.convert:main"
 
 [tool.setuptools.packages.find]

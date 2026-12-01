@@ -1,0 +1,100 @@
+# ============================================================
+# Python
+# ============================================================
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ============================================================
+# IDE / OS
+# ============================================================
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# ============================================================
+# Hugging Face / ML caches
+# ============================================================
+.cache/
+huggingface/
+hf_cache/
+
+# ============================================================
+# Build / Packaging
+# ============================================================
+*.egg-info/
+build/
+dist/
+
+# ============================================================
+# DATASETS - DO NOT COMMIT
+# ============================================================
+data/*
+!data/smoke_bn.txt
+datasets/
+
+*.parquet
+*.arrow
+*.npz
+
+# Large raw/processed dataset files
+*.jsonl
+
+# ============================================================
+# TRAINING RUNS / CHECKPOINTS / STAGING
+# ============================================================
+runs/
+hf_export/
+bangla_phase2_patch_v2/
+local_experiments/
+
+# Model weights
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+
+# Optimizer / scheduler / training states
+optimizer.bin
+scheduler.bin
+random_states_*.pkl
+custom_checkpoint_*.pkl
+
+# ============================================================
+# BACKUPS
+# ============================================================
+backup_step*/
+backups/
+*.zip
+*.tar
+*.tar.gz
+*.7z
+
+# ============================================================
+# TRAINING LOGS
+# ============================================================
+*.log
+logs/
+
+# ============================================================
+# Temporary files
+# ============================================================
+*.tmp
+*.temp
+STOP_PHASE2
+
+# ============================================================
+# Local generated experiments
+# ============================================================
+generation_tests_*.txt
+meaningful_generation_*.txt
+qa_generation_*.txt
+bert_vs_phase2_corruption.txt

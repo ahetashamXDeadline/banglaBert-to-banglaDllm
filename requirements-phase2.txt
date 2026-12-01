@@ -1,0 +1,4 @@
+# Install only after the project's existing requirements are installed.
+datasketch>=1.6.5,<2
+pyarrow>=16,<23
+psutil>=5.9,<8

@@ -1,0 +1,296 @@
+{
+  "schema_version": 2,
+  "experiment_name": "banglabert-mdlm-phase2-10k",
+  "project_root": ".",
+  "hf_token_env": "HF_TOKEN",
+  "normalization": {
+    "name": "banglabert",
+    "version": "phase2-v2",
+    "preserve_paragraphs": true
+  },
+  "baseline": {
+    "global_step": 12000,
+    "source_checkpoint": "runs/banglabert-mdlm/step-12000",
+    "protected_checkpoint": "runs/banglabert-mdlm/step-12000-baseline",
+    "fallback_final_model": "runs/banglabert-mdlm/final",
+    "phase1_resolved_config": "runs/banglabert-mdlm/resolved_config.json",
+    "load_optimizer_state": false
+  },
+  "paths": {
+    "data_root": "data",
+    "raw": "data/raw",
+    "normalized": "data/normalized",
+    "filtered": "data/filtered",
+    "deduplicated": "data/deduplicated",
+    "manifests": "data/manifests",
+    "splits": "data/splits",
+    "tokenized": "data/tokenized",
+    "packed": "data/packed",
+    "reports": "data/reports",
+    "evaluation_exclusions": "data/evaluation_exclusions",
+    "run_dir": "runs/banglabert-mdlm-phase2-10k",
+    "stop_file": "STOP_PHASE2"
+  },
+  "datasets": {
+    "culturax": {
+      "enabled": true,
+      "dataset": "uonlp/CulturaX",
+      "config": "bn",
+      "split": "train",
+      "source_name": "culturax",
+      "target_unique_tokens": 135000000,
+      "snapshot_overcollect_factor": 1.25,
+      "streaming": true,
+      "shuffle_seed": 42017,
+      "shuffle_buffer": 100000
+    },
+    "news": {
+      "enabled": true,
+      "adapter": "fallback",
+      "primary_dataset": "nahidstaq/bangla-llm-data",
+      "primary_config": null,
+      "primary_split": "train",
+      "required_source_label": "potrika_newspaper",
+      "fallback_dataset": "zabir-nabil/bangla_newspaper_dataset",
+      "fallback_config": null,
+      "fallback_splits": [
+        "train",
+        "valid",
+        "test_1",
+        "test_2"
+      ],
+      "source_name": "news",
+      "target_unique_tokens": 30000000,
+      "snapshot_overcollect_factor": 1.25,
+      "streaming": true,
+      "shuffle_seed": 42019,
+      "shuffle_buffer": 50000,
+      "balance_fields": [
+        "publisher",
+        "category",
+        "year"
+      ],
+      "max_share_per_balance_value": 0.2
+    },
+    "nctb": {
+      "enabled": true,
+      "dataset": "md-nishat-008/Bangla-TextBook",
+      "config": null,
+      "split": "train",
+      "source_name": "nctb",
+      "target_unique_tokens": null,
+      "streaming": true,
+      "shuffle_seed": 42023,
+      "shuffle_buffer": 20000
+    }
+  },
+  "mixture": {
+    "culturax": 0.65,
+    "news": 0.25,
+    "nctb": 0.1
+  },
+  "quality": {
+    "general": {
+      "minimum_tokens": 32,
+      "maximum_tokens": 50000,
+      "minimum_bangla_alpha_ratio": 0.55,
+      "maximum_repeated_line_ratio": 0.3,
+      "maximum_repeated_sentence_ratio": 0.3,
+      "maximum_url_line_ratio": 0.15,
+      "maximum_symbol_ratio": 0.35,
+      "maximum_unknown_token_ratio": 0.08
+    },
+    "culturax": {
+      "minimum_tokens": 64,
+      "preferred_minimum_sentences": 3,
+      "minimum_bangla_alpha_ratio": 0.7,
+      "maximum_repeated_line_ratio": 0.2,
+      "maximum_url_line_ratio": 0.1
+    },
+    "news": {
+      "minimum_tokens": 80,
+      "preferred_minimum_sentences": 3,
+      "minimum_bangla_alpha_ratio": 0.65,
+      "maximum_repeated_line_ratio": 0.2,
+      "maximum_url_line_ratio": 0.05
+    },
+    "nctb": {
+      "minimum_tokens": 24,
+      "preferred_minimum_sentences": 1,
+      "minimum_bangla_alpha_ratio": 0.6,
+      "maximum_repeated_line_ratio": 0.25,
+      "maximum_url_line_ratio": 0.02
+    }
+  },
+  "deduplication": {
+    "exact_document": true,
+    "exact_paragraph": true,
+    "paragraph_min_characters": 120,
+    "paragraph_frequency_threshold": 20,
+    "near_duplicate": true,
+    "word_ngram": 5,
+    "jaccard_threshold": 0.85,
+    "num_perm": 64,
+    "source_priority": [
+      "nctb",
+      "news",
+      "culturax"
+    ],
+    "evaluation_overlap": true
+  },
+  "split": {
+    "validation_fraction": 0.005,
+    "seed": 4242,
+    "group_fields": [
+      "book_id",
+      "chapter_id",
+      "article_id",
+      "original_id",
+      "document_id"
+    ]
+  },
+  "packing": {
+    "sequence_length": null,
+    "pad_to_sequence_length": true,
+    "prefer_paragraph_boundaries": true,
+    "allow_multiple_documents": true,
+    "max_documents_per_sequence": 8,
+    "tokenized_documents_per_shard": 5000,
+    "packed_sequences_per_shard": 10000
+  },
+  "curriculum": {
+    "random_mask_min_rate": 0.02,
+    "random_mask_max_rate": 1.0,
+    "low_mask_counts": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "low_mask_probabilities": [
+      0.45,
+      0.3,
+      0.15,
+      0.1
+    ],
+    "stages": [
+      {
+        "global_start": 12000,
+        "global_end": 13000,
+        "probabilities": {
+          "random": 0.8,
+          "low": 0.15,
+          "span": 0.05,
+          "suffix": 0.0
+        },
+        "span_min": 2,
+        "span_max": 4,
+        "suffix_min": 4,
+        "suffix_max": 8
+      },
+      {
+        "global_start": 13000,
+        "global_end": 20000,
+        "probabilities": {
+          "random": 0.65,
+          "low": 0.2,
+          "span": 0.1,
+          "suffix": 0.05
+        },
+        "span_min": 2,
+        "span_max": 8,
+        "suffix_min": 4,
+        "suffix_max": 20
+      },
+      {
+        "global_start": 20000,
+        "global_end": 22001,
+        "probabilities": {
+          "random": 0.55,
+          "low": 0.2,
+          "span": 0.1,
+          "suffix": 0.15
+        },
+        "span_min": 3,
+        "span_max": 12,
+        "suffix_min": 8,
+        "suffix_max": 32
+      }
+    ]
+  },
+  "training": {
+    "phase_steps": 10000,
+    "per_device_batch_size": 8,
+    "gradient_accumulation_steps": 16,
+    "learning_rate": 1e-05,
+    "minimum_learning_rate_ratio": 0.1,
+    "warmup_steps": 500,
+    "weight_decay": 0.01,
+    "adam_beta1": 0.9,
+    "adam_beta2": 0.98,
+    "adam_epsilon": 1e-06,
+    "max_grad_norm": 1.0,
+    "mixed_precision": "bf16",
+    "num_workers": 0,
+    "deterministic": true,
+    "seed": 42,
+    "log_every": 20,
+    "save_phase_steps": [
+      500,
+      1000,
+      2000,
+      4000,
+      6000,
+      8000,
+      9000,
+      10000
+    ],
+    "eval_every": 500,
+    "keep_all_named_checkpoints": true
+  },
+  "evaluation": {
+    "seed": 1234,
+    "maximum_examples_per_test": 512,
+    "mask_counts": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "span_lengths": [
+      2,
+      4,
+      8,
+      16
+    ],
+    "random_mask_rates": [
+      0.15,
+      0.5,
+      0.9
+    ],
+    "suffix_lengths": [
+      4,
+      8,
+      16,
+      32
+    ],
+    "generation_prompts": [
+      "ঢাকা বাংলাদেশের",
+      "বাংলাদেশের জাতীয় পাখি",
+      "কম্পিউটার বিজ্ঞান",
+      "পদ্মা বাংলাদেশের",
+      "শিক্ষার প্রধান উদ্দেশ্য"
+    ],
+    "generation_seeds": [
+      7,
+      42,
+      123
+    ],
+    "generation_length": 32,
+    "generation_steps": 32,
+    "temperature": 0.0,
+    "top_k": 50,
+    "phase1_validation_packed_index": null
+  }
+}
